@@ -19,6 +19,7 @@ const (
 	REASON_DONE    = "done"
 	REASON_STEPS   = "step limit"
 	REASON_TOKENS  = "token limit"
+	REASON_ERROR   = "error"
 	DEFAULT_TASK   = "Map the project and look for probable bugs."
 	TRUSTED_MODE   = "trusted"
 	UNTRUSTED_MODE = "untrusted"

@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"unsafe"
 )
 
 func main() {
@@ -56,9 +57,12 @@ func (asker terminalAsker) Ask(question string) (bool, error) {
 	return answer == YES_SHORT || answer == YES_LONG, nil
 }
 
+// isTerminal asks the kernel for terminal settings: /dev/null is a
+// character device too, so the file mode alone is not enough.
 func isTerminal(file *os.File) bool {
-	info, err := file.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	var termios syscall.Termios
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, file.Fd(), syscall.TCGETS, uintptr(unsafe.Pointer(&termios)))
+	return errno == NO_ERRNO
 }
 
 func newAsker(stdin *os.File, stderr io.Writer) *terminalAsker {

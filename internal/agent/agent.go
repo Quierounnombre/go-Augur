@@ -36,6 +36,7 @@ func Run(ctx context.Context, opts Options) (Outcome, error) {
 		outcome.Steps++
 		reply, stepErr := step(ctx, opts, &outcome, llm.Request{Model: opts.Model, Messages: messages, Tools: defs})
 		if stepErr != nil {
+			outcome.Reason = REASON_ERROR
 			return outcome, stepErr
 		}
 		messages = append(messages, reply)
@@ -45,6 +46,7 @@ func Run(ctx context.Context, opts Options) (Outcome, error) {
 		}
 		results, toolErr := runTools(ctx, opts, reply.ToolCalls)
 		if toolErr != nil {
+			outcome.Reason = REASON_ERROR
 			return outcome, toolErr
 		}
 		messages = append(messages, results...)

@@ -212,9 +212,9 @@ func TestModelErrorKeepsPartialPlan(t *testing.T) {
 		func(llm.Request) (llm.Message, error) { return llm.Message{}, errors.New("provider down") },
 	}
 	s := newSetup(t, model, config.Limits{})
-	_, err := Run(context.Background(), s.opts)
-	if err == nil || !strings.Contains(err.Error(), "step 2: provider down") {
-		t.Fatalf("got %v", err)
+	outcome, err := Run(context.Background(), s.opts)
+	if err == nil || !strings.Contains(err.Error(), "step 2: provider down") || outcome.Reason != REASON_ERROR {
+		t.Fatalf("got %+v, %v", outcome, err)
 	}
 	if !strings.Contains(planText(t, s.plan), "saved before the crash") {
 		t.Fatal("partial plan lost")

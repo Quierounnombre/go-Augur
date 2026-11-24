@@ -1,5 +1,7 @@
 package main
 
+import "syscall"
+
 const (
 	EXIT_OK      = 0
 	EXIT_ERROR   = 1
@@ -15,6 +17,7 @@ const (
 	ERROR_LINE  = "augur: %v\n"
 	EDIL_BIN    = "edil"
 	URL_MARKER  = "://"
+	NO_ERRNO    = syscall.Errno(0)
 
 	USAGE = `usage:
   augur scan <path or https URL> [--task "..."] [--context file]...

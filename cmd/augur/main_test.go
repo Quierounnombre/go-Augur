@@ -293,3 +293,12 @@ func TestInitFromStdin(t *testing.T) {
 		t.Fatalf("key %q, stdout %q", data, stdout.String())
 	}
 }
+
+func TestDevNullIsNotATerminal(t *testing.T) {
+	if isTerminal(devNull(t)) {
+		t.Fatal("/dev/null taken for a terminal")
+	}
+	if newAsker(devNull(t), io.Discard) != nil {
+		t.Fatal("asker created without a terminal")
+	}
+}
