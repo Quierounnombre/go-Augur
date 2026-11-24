@@ -7,6 +7,7 @@ type Config struct {
 	Trusted []string `json:"trusted"`
 	HTTP    Allow    `json:"http"`
 	Ping    Allow    `json:"ping"`
+	Paths   Allow    `json:"paths"`
 	Git     Git      `json:"git"`
 	Limits  Limits   `json:"limits"`
 }
@@ -34,5 +35,6 @@ type Limits struct {
 	ToolOutputKB    int `json:"tool_output_kb"`
 	ModelTimeoutS   int `json:"model_timeout_s"`
 	ToolTimeoutS    int `json:"tool_timeout_s"`
+	AnalysisTimeout int `json:"analysis_timeout_s"`
 	Tokens          int `json:"tokens"`
 }

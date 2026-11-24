@@ -43,6 +43,7 @@ func WithDefaults(cfg Config) Config {
 	cfg.Limits.ModelTimeoutS = orDefault(cfg.Limits.ModelTimeoutS, DEFAULT_MODEL_TIMEOUT)
 	cfg.Limits.ToolTimeoutS = orDefault(cfg.Limits.ToolTimeoutS, DEFAULT_TOOL_TIMEOUT)
 	cfg.Limits.Tokens = orDefault(cfg.Limits.Tokens, DEFAULT_TOKENS)
+	cfg.Limits.AnalysisTimeout = orDefault(cfg.Limits.AnalysisTimeout, DEFAULT_ANALYSIS)
 	return cfg
 }
 
@@ -61,6 +62,11 @@ func (limits Limits) ModelTimeout() time.Duration {
 // ToolTimeout is the limit for one tool call.
 func (limits Limits) ToolTimeout() time.Duration {
 	return time.Duration(limits.ToolTimeoutS) * time.Second
+}
+
+// AnalysisDuration is the limit for edil and vet, which compile the repo.
+func (limits Limits) AnalysisDuration() time.Duration {
+	return time.Duration(limits.AnalysisTimeout) * time.Second
 }
 
 // OutputBytes is the most a tool may return.

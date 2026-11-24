@@ -14,3 +14,9 @@ const (
 func secretPatterns() []string {
 	return []string{"*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*"}
 }
+
+// SecretGlobs are the denylist as ripgrep globs, to exclude secrets from
+// content searches as well as from reads.
+func SecretGlobs() []string {
+	return append([]string{ENV_PATTERN, GIT_DIR}, secretPatterns()...)
+}

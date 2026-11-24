@@ -15,6 +15,7 @@ const (
 	DEFAULT_OUTPUT_KB      = 50
 	DEFAULT_MODEL_TIMEOUT  = 120
 	DEFAULT_TOOL_TIMEOUT   = 30
+	DEFAULT_ANALYSIS       = 300
 	DEFAULT_TOKENS         = 500000
 	GIT_SUFFIX             = ".git"
 	URL_SEPARATOR          = "/"
