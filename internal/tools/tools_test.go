@@ -383,7 +383,8 @@ func TestNetworkChecks(t *testing.T) {
 	contains(t, call(t, fx.env, "http_get", map[string]any{"url": "https://evil.example"}), "not an allowed domain")
 	contains(t, call(t, fx.env, "http_get", map[string]any{"url": "https://lan.example/admin"}), "does not resolve to a public address")
 	contains(t, call(t, fx.env, "ping", map[string]any{"host": "8.8.8.8"}), "not an allowed host")
-	if _, err := exec.LookPath("ping"); err == nil {
+	// Sandboxes often forbid ICMP; only check the output where ping works.
+	if exec.Command("ping", "-c", "1", "-W", "1", "127.0.0.1").Run() == nil {
 		out := call(t, fx.env, "ping", map[string]any{"host": "janus.local"})
 		contains(t, out, "127.0.0.1")
 	}

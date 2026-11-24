@@ -48,8 +48,9 @@ augur.lib.mkAugur {
 		trusted = [ "/home/vicente/code/janus" "https://github.com/Quierounnombre/go-Edil" ];
 		http.allow = [ "pkg.go.dev" "github.com" ];
 		ping.allow = [ "janus.local" ];
+		paths.allow = [ ];  # extra readable directories outside the repo
 		git.aliases = [ "l" "lol" "s" "sb" "b" "r" ];
-		limits = { steps = 50; tool_output_lines = 2000; tool_output_kb = 50; model_timeout_s = 120; tool_timeout_s = 30; tokens = 500000; };
+		limits = { steps = 50; tool_output_lines = 2000; tool_output_kb = 50; model_timeout_s = 120; tool_timeout_s = 30; analysis_timeout_s = 300; tokens = 500000; };
 	};
 }
 ```
@@ -68,19 +69,20 @@ A repo is **trusted** only when its resolved path or full URL is listed exactly 
 |---|---|---|
 | File tools | ✅ | ✅ |
 | Git | user's gitconfig and allowed aliases | built-in fixed commands, hardened |
+| `git_status` | ✅ | ❌ (status can run clean filters from the repo's config) |
 | `edil`, `vet` | ✅ | ❌ (compiling runs repo code paths) |
 | `http_get`, `ping` | ✅ | ❌ |
 
 Always on in both modes: no shell, no writes except the plan, the scope rules, the secret denylist, the limits.
 
-Hardened git: `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `-c core.fsmonitor=false -c core.hooksPath=/dev/null`, `--no-pager`, `--no-ext-diff --no-textconv` where they apply, `--no-optional-locks` on `status`.
+Hardened git: `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `-c core.fsmonitor=false -c core.hooksPath=/dev/null`, `--no-pager`, `--no-ext-diff --no-textconv` where they apply; `blame` reads `HEAD`, never the working tree. Every git call runs with `GIT_OPTIONAL_LOCKS=0` and `GIT_TERMINAL_PROMPT=0`.
 
 * * *
 
 ## Scope and permissions
 
 - Augur is locked to the repo it was started on. Every path is resolved (symlinks included) and must stay inside it.
-- Always denied, no grant can unlock them: `.env*` (except `.env.example`), `*.pem`, `*.key`, `*.p12`, `id_*`, `.git/` internals.
+- Always denied, no grant can unlock them: `.env*` (except `.env.example`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, SSH keys (`id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*`; not every `id_*`, which would hide files like `id_mapper.go`), `.git/` internals. `grep` excludes the same files from searches (including `.env.example`).
 - Git-ignored files are invisible to `tree` and `glob`.
 - Going further (a path outside the repo, a host not in `ping.allow`, a domain not in `http.allow`) needs `request_access`:
 	1. The model calls `request_access(kind, target, reason)`.
@@ -118,14 +120,14 @@ These are the only writes, and they only touch the plan.
 | Tool | Input | Trusted argv | Untrusted argv |
 |---|---|---|---|
 | `git_log` | path?, max, graph? | `git l -n N -- path` (`lol` with graph) | `git log --oneline -n N -- path` |
-| `git_status` | — | `git sb` | `git status -s -b --no-optional-locks` |
+| `git_status` | — | `git sb` | ❌ |
 | `git_branches` | — | `git b` | `git branch --list -a` |
-| `git_remotes` | — | `git r` | `git remote` |
+| `git_remotes` | — | `git r` | `git remote` (names only: URLs can embed tokens) |
 | `git_blame` | file, from, to | `git blame -L from,to -- file` | same, hardened |
 | `git_diff` | ref1, ref2, path? | `git diff ref1 ref2 -- path` | same, hardened |
 | `git_fetch` | remote (already configured) | `git fetch remote` | ❌ |
 
-Refs are validated with `git check-ref-format` and must not start with `-`. Add, commit, branch creation, checkout, pull, merge and push do not exist as tools.
+An alias is used only when it is in `git.aliases` and defined in the user's gitconfig; otherwise the built-in command runs. Refs must not start with `-` and must name a commit (`git rev-parse --verify --end-of-options REF^{commit}`). Add, commit, branch creation, checkout, pull, merge and push do not exist as tools.
 
 ### Analysis (trusted only)
 
@@ -140,10 +142,10 @@ Both run with `GOTOOLCHAIN=local`: a repo's `go.mod` cannot make the `go` comman
 
 | Tool | Input | Argv |
 |---|---|---|
-| `http_get` | URL | `curl -q -sS --proto =https --max-redirs 0 --max-time 10 --max-filesize 1000000 --resolve HOST:443:IP -- URL` |
-| `ping` | host | `ping -c 1 -W 2 -- HOST` |
+| `http_get` | URL | `curl -q -sS --noproxy '*' --proto =https --max-redirs 0 --max-time 10 --max-filesize 1000000 --resolve HOST:443:IP -D - -- URL` |
+| `ping` | host | `ping -c 1 -W 2 -- IP` |
 
-Before running: the host must be allowed; Augur resolves it, rejects private, loopback and link-local IPs, and pins the checked IP with `--resolve`. A redirect is returned to the model as text; following it is a new, fully checked `http_get`. `govulncheck` is out of v1; revisit after a manual trial on Janus.
+Before running `http_get`: the host must be allowed exactly (no implied subdomains); Augur resolves it, picks a public address (private, loopback, link-local, CGNAT and reserved ranges are refused) and pins it with `--resolve`. `--noproxy` matters: through a proxy, the proxy would resolve the name again and undo the pinning. `ping` pins the resolved address too, but allows private ones: its list holds the user's own machines. A redirect is returned to the model as text; following it is a new, fully checked `http_get`. `govulncheck` is out of v1; revisit after a manual trial on Janus.
 
 * * *
 
@@ -177,6 +179,7 @@ All configurable in the Nix config (`limits.*`):
 | output per tool call | 2000 lines or 50 KB |
 | time per model call | 120 s |
 | time per tool call | 30 s |
+| time per `edil` / `vet` call | 300 s |
 | tokens per run | 500k |
 
 When a limit is hit, Augur makes one final call with tools disabled asking the model to finish the plan, then exits with code `2`.

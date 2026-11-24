@@ -55,6 +55,9 @@ func TestRunTimeoutKillsProcessGroup(t *testing.T) {
 		t.Fatalf("took %v", elapsed)
 	}
 	time.Sleep(200 * time.Millisecond)
+	if _, err := exec.LookPath("pgrep"); err != nil {
+		t.Skip("pgrep not available to check for survivors")
+	}
 	if out, _ := exec.Command("pgrep", "-f", marker).Output(); len(out) > 0 {
 		t.Fatalf("grandchild survived: %s", out)
 	}
