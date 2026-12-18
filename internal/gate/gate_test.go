@@ -93,7 +93,9 @@ func runGate(t *testing.T, cfg Config, line string) (int, string) {
 }
 
 func config(commands map[string]remote.Command) Config {
-	return Config{Commands: commands, Limits: remote.Limits{TimeoutS: 5, Procs: 64, MemoryMB: 256}}
+	// Procs is high: a test that is not about the process limit must not
+	// fail because the user already runs many tasks (a build user does).
+	return Config{Commands: commands, Limits: remote.Limits{TimeoutS: 5, Procs: 4096, MemoryMB: 256}}
 }
 
 func TestRefusesRoot(t *testing.T) {
@@ -137,24 +139,52 @@ func TestRunsWithoutShell(t *testing.T) {
 	}
 }
 
+// Each check is one program and no fork: RLIMIT_NPROC counts every task of
+// the user, and a build user (or go test itself) may already be near 40.
 func TestAppliesLimits(t *testing.T) {
 	if asNobody(t) {
 		return
 	}
-	cfg := config(map[string]remote.Command{"limits": {Run: []string{"sh", "-c", "grep -E 'Max (processes|address space)' /proc/self/limits | tr -s ' ' | cut -d' ' -f4; nice; ionice"}}})
+	cfg := config(map[string]remote.Command{
+		"limits": {Run: []string{"cat", "/proc/self/limits"}},
+		"nice":   {Run: []string{"nice"}},
+		"ionice": {Run: []string{"ionice"}},
+	})
 	cfg.Limits = remote.Limits{TimeoutS: 5, Procs: 40, MemoryMB: 300}
-	code, out := runGate(t, cfg, "limits")
-	if code != EXIT_OK {
-		t.Fatalf("exit %d: %s", code, out)
+	_, limits := runGate(t, cfg, "limits")
+	for _, want := range []string{"Max processes", "Max address space"} {
+		value := limitValue(limits, want)
+		expected := map[string]string{"Max processes": "40", "Max address space": fmt.Sprint(300 * 1024 * 1024)}[want]
+		if value != expected {
+			t.Fatalf("%s: %q, want %s\n%s", want, value, expected, limits)
+		}
 	}
-	lines := strings.Fields(out)
-	if len(lines) < 4 || lines[0] != "40" || lines[1] != fmt.Sprint(300*1024*1024) || lines[2] != "19" || lines[3] != "idle" {
-		t.Fatalf("limits not applied: %q", out)
+	if _, out := runGate(t, cfg, "nice"); strings.TrimSpace(out) != "19" {
+		t.Fatalf("nice: %q", out)
+	}
+	if _, out := runGate(t, cfg, "ionice"); strings.TrimSpace(out) != "idle" {
+		t.Fatalf("ionice: %q", out)
 	}
 }
 
+// limitValue is the soft limit on the line of /proc/self/limits that starts
+// with name.
+func limitValue(limits string, name string) string {
+	for _, line := range strings.Split(limits, "\n") {
+		rest, found := strings.CutPrefix(line, name)
+		if found {
+			fields := strings.Fields(rest)
+			if len(fields) > 0 {
+				return fields[0]
+			}
+		}
+	}
+	return ""
+}
+
 // The command exits at once and leaves children behind, one of them out of
-// the process group: none may survive.
+// the process group: none may survive. config's process limit is high on
+// purpose: this test is about cleanup, not the limit.
 func TestNothingOutlivesTheCommand(t *testing.T) {
 	if asNobody(t) {
 		return
@@ -201,7 +231,7 @@ func TestTimeoutKillsTheGroup(t *testing.T) {
 	}
 	marker := unique()
 	cfg := config(map[string]remote.Command{"slow": {Run: []string{"sh", "-c", "sleep " + marker + "; echo never"}}})
-	cfg.Limits = remote.Limits{TimeoutS: 1, Procs: 64, MemoryMB: 256}
+	cfg.Limits = remote.Limits{TimeoutS: 1, Procs: 4096, MemoryMB: 256}
 	code, out := runGate(t, cfg, "slow")
 	if code != EXIT_TIMEOUT || !strings.Contains(out, "killed after 1s") || strings.Contains(out, "never") {
 		t.Fatalf("exit %d: %s", code, out)
