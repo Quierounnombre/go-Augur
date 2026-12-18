@@ -35,7 +35,7 @@ func Run(ctx context.Context, opts Options) (Outcome, error) {
 	runCtx, cancel := context.WithTimeout(ctx, limits.RunTimeout())
 	defer cancel()
 	outcome := Outcome{Reason: REASON_STEPS}
-	for outcome.Steps < limits.Steps && outcome.Tokens < limits.Tokens && !timeUp(runCtx) {
+	for outcome.Steps < limits.Steps && outcome.Usage < limits.Tokens && !timeUp(runCtx) {
 		outcome.Steps++
 		reply, stepErr := step(runCtx, opts, &outcome, llm.Request{Model: opts.Model, Messages: messages, Tools: defs})
 		if stepErr != nil && timeUp(runCtx) {
@@ -57,7 +57,7 @@ func Run(ctx context.Context, opts Options) (Outcome, error) {
 		}
 		messages = append(messages, results...)
 	}
-	if outcome.Tokens >= limits.Tokens {
+	if outcome.Usage >= limits.Tokens {
 		outcome.Reason = REASON_TOKENS
 	}
 	if timeUp(runCtx) {
@@ -96,7 +96,7 @@ func step(ctx context.Context, opts Options, outcome *Outcome, req llm.Request) 
 	if err != nil {
 		return llm.Message{}, fmt.Errorf("step %d: %w", outcome.Steps, err)
 	}
-	outcome.Tokens += resp.Usage.TotalTokens
+	outcome.Usage += resp.Usage.TotalTokens
 	reply := resp.Reply()
 	reply.Role = llm.ROLE_ASSISTANT
 	err = opts.Audit.Record(KIND_RESPONSE, map[string]any{KEY_STEP: outcome.Steps, "message": reply, "usage": resp.Usage})

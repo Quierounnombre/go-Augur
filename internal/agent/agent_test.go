@@ -136,7 +136,7 @@ func TestRunRecordsAsItGoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if outcome.Reason != REASON_DONE || outcome.Limited || outcome.Steps != 4 || outcome.Tokens != 400 {
+	if outcome.Reason != REASON_DONE || outcome.Limited || outcome.Steps != 4 || outcome.Usage != 400 {
 		t.Fatalf("%+v", outcome)
 	}
 	content := planText(t, s.plan)

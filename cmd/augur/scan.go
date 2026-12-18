@@ -115,7 +115,7 @@ func scanTarget(ctx context.Context, req scanRequest) (agent.Outcome, error) {
 		Task:    req.task,
 		Context: contextFiles,
 	})
-	fmt.Fprintf(req.stdout, "plan:  %s\naudit: %s\nsteps: %d, tokens: %d, ended: %s\n", env.Plan.Path(), audit.Path(), outcome.Steps, outcome.Tokens, outcome.Reason)
+	fmt.Fprintf(req.stdout, "plan:  %s\naudit: %s\nsteps: %d, tokens: %d, ended: %s\n", env.Plan.Path(), audit.Path(), outcome.Steps, outcome.Usage, outcome.Reason)
 	return outcome, err
 }
 

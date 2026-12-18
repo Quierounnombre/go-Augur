@@ -34,7 +34,7 @@ type ContextFile struct {
 // Outcome is how a run ended.
 type Outcome struct {
 	Steps   int
-	Tokens  int
+	Usage   int
 	Limited bool
 	Reason  string
 }
