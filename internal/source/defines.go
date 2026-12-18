@@ -20,9 +20,10 @@ const (
 )
 
 // cloneHardening applies to every clone and update: Augur's cache is its
-// own, so no user hooks or config ever run there.
+// own, so no user hooks or config ever run there, and git starts nothing in
+// the background (auto gc, maintenance, fsmonitor) to outlive the call.
 func cloneHardening() []string {
-	return []string{FLAG_CONFIG, "core.hooksPath=/dev/null", FLAG_CONFIG, "core.fsmonitor=false", "--no-pager"}
+	return []string{FLAG_CONFIG, "core.hooksPath=/dev/null", FLAG_CONFIG, "core.fsmonitor=false", FLAG_CONFIG, "gc.auto=0", FLAG_CONFIG, "maintenance.auto=false", "--no-pager"}
 }
 
 func untrustedEnv() []string {

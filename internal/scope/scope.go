@@ -32,6 +32,11 @@ func (scope *Scope) Grant(dir string) error {
 	return nil
 }
 
+// Grants are the directories readable besides the root.
+func (scope *Scope) Grants() []string {
+	return slices.Clone(scope.grants)
+}
+
 // Resolve turns a path from the model, relative to the root or absolute,
 // into an existing absolute path inside the scope. Symlinks are followed
 // before checking, so a link cannot escape.

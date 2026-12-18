@@ -35,6 +35,8 @@ func All() []Tool {
 		{Name: TOOL_VET, Description: DESC_VET, Schema: SCHEMA_NONE, Handle: handleVet, TrustedOnly: true},
 		{Name: TOOL_HTTP_GET, Description: DESC_HTTP, Schema: SCHEMA_URL, Handle: handleHTTPGet, TrustedOnly: true},
 		{Name: TOOL_PING, Description: DESC_PING, Schema: SCHEMA_HOST, Handle: handlePing, TrustedOnly: true},
+		{Name: TOOL_SSH_COMMANDS, Description: DESC_SSH_CMDS, Schema: SCHEMA_NONE, Handle: handleSSHCommands, TrustedOnly: true},
+		{Name: TOOL_SSH_RUN, Description: DESC_SSH_RUN, Schema: SCHEMA_SSH_RUN, Handle: handleSSHRun, TrustedOnly: true},
 	}
 }
 
@@ -54,10 +56,23 @@ func For(trusted bool, edil string) []Tool {
 	return offered
 }
 
+// Offered is the tools of this run: For, without the ssh tools when no host
+// is configured.
+func (env *Env) Offered() []Tool {
+	var offered []Tool
+	for _, tool := range For(env.Trusted, env.Edil) {
+		if isSSHTool(tool.Name) && len(env.Config.SSH.Hosts) == 0 {
+			continue
+		}
+		offered = append(offered, tool)
+	}
+	return offered
+}
+
 // Call runs one tool and always returns text for the model: failures are
 // reported to it as "error: ...", never as a crash of the run.
 func Call(ctx context.Context, env *Env, name string, args string) string {
-	for _, tool := range For(env.Trusted, env.Edil) {
+	for _, tool := range env.Offered() {
 		if tool.Name != name {
 			continue
 		}
@@ -89,6 +104,7 @@ func (env *Env) run(ctx context.Context, binary runner.Binary, args []string, ex
 
 func (env *Env) runFor(ctx context.Context, req runner.Request) (string, error) {
 	req.Dir = env.Scope.Root()
+	req.Box = env.Box
 	req.MaxBytes = env.Config.Limits.OutputBytes()
 	result, err := runner.Run(ctx, req)
 	if err != nil {
@@ -103,6 +119,10 @@ func describe(result runner.Result, timeout time.Duration) string {
 	out.WriteString(result.Output)
 	if result.Truncated {
 		out.WriteString("\n[output truncated: narrow the request]")
+	}
+	if result.Limit != "" {
+		fmt.Fprintf(&out, "\n[killed: hit the %s for one call]", result.Limit)
+		return out.String()
 	}
 	if result.TimedOut {
 		fmt.Fprintf(&out, "\n[stopped after %s]", timeout)

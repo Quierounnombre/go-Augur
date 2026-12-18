@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"augur/internal/runner"
 )
 
 func TestCloneDir(t *testing.T) {
@@ -68,7 +70,7 @@ func TestUpdateFollowsRemoteAndIgnoresHooks(t *testing.T) {
 	}
 	run(origin, "add", "new.go")
 	run(origin, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "two")
-	if err := update(context.Background(), clone, untrustedEnv(), 10*time.Second); err != nil {
+	if err := update(context.Background(), &runner.Box{}, clone, untrustedEnv(), 10*time.Second); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(clone, "new.go")); err != nil {
@@ -77,7 +79,7 @@ func TestUpdateFollowsRemoteAndIgnoresHooks(t *testing.T) {
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("a hook ran")
 	}
-	err := update(context.Background(), filepath.Join(base, "origin"), untrustedEnv(), 10*time.Second)
+	err := update(context.Background(), &runner.Box{}, filepath.Join(base, "origin"), untrustedEnv(), 10*time.Second)
 	if err == nil || !strings.Contains(err.Error(), "git fetch failed") {
 		t.Fatalf("got %v", err)
 	}

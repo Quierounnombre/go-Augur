@@ -7,6 +7,7 @@ import (
 
 	"augur/internal/config"
 	"augur/internal/plan"
+	"augur/internal/runner"
 	"augur/internal/scope"
 )
 
@@ -16,9 +17,13 @@ type Env struct {
 	Config   config.Config
 	Trusted  bool
 	Plan     *plan.Plan
+	Box      *runner.Box
 	Asker    Asker
 	Resolver Resolver
 	RunID    string
+	// FixedPaths: the file system is locked for the run (Landlock), so a
+	// path request is recorded for the next run instead of asked.
+	FixedPaths bool
 	// Edil is the path of the edil binary; empty disables the edil tool.
 	Edil      string
 	allowHTTP []string

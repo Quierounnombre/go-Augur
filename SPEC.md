@@ -33,6 +33,12 @@ Asks for the API key at a hidden prompt and writes it to `~/.config/augur/key` (
 
 Reserved for later: `augur runs` (past runs, tokens, cost), `augur show` (print a plan), `augur grant` (manage recorded permission requests), `augur trust <repo>` (print the Nix line that trusts a repo; it never edits the config).
 
+```
+augur mcp [repo]
+```
+
+Serves the same tools to an MCP client on stdio (JSON-RPC 2.0, one message per line): `initialize` (with Augur's rules and the current plan as instructions), `ping`, `tools/list`, `tools/call`. Local repos only; no model and no API key. Approvals go to the client as elicitations, or are denied and recorded when it cannot ask.
+
 Exit codes: `0` finished, `1` error, `2` stopped by a limit (plan still written).
 
 * * *
@@ -50,8 +56,10 @@ augur.lib.mkAugur {
 		ping.allow = [ "janus.local" ];
 		paths.allow = [ ];  # extra readable directories outside the repo
 		git.aliases = [ "l" "lol" "s" "sb" "b" "r" ];
-		limits = { steps = 50; tool_output_lines = 2000; tool_output_kb = 50; model_timeout_s = 120; tool_timeout_s = 30; analysis_timeout_s = 300; tokens = 500000; };
+		limits = { steps = 50; tool_output_lines = 2000; tool_output_kb = 50; model_timeout_s = 120; tool_timeout_s = 30; analysis_timeout_s = 300; tokens = 500000; run_timeout_s = 1800; procs = 64; memory_mb = 2048; cpu_percent = 100; };
+		sandbox.allow_no_cgroup = false;  # true: process groups only, no resource limits
 	};
+	scope = { tasks = 256; memory = "4G"; cpu = "200%"; cpuWeight = 20; ioWeight = 20; };
 }
 ```
 
@@ -75,7 +83,7 @@ A repo is **trusted** only when its resolved path or full URL is listed exactly 
 
 Always on in both modes: no shell, no writes except the plan, the scope rules, the secret denylist, the limits.
 
-Hardened git: `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `-c core.fsmonitor=false -c core.hooksPath=/dev/null`, `--no-pager`, `--no-ext-diff --no-textconv` where they apply; `blame` reads `HEAD`, never the working tree. Every git call runs with `GIT_OPTIONAL_LOCKS=0` and `GIT_TERMINAL_PROMPT=0`.
+Hardened git: `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `-c core.hooksPath=/dev/null`, `--no-pager`, `--no-ext-diff --no-textconv` where they apply; `blame` reads `HEAD`, never the working tree. Every git call runs with `GIT_OPTIONAL_LOCKS=0` and `GIT_TERMINAL_PROMPT=0`, and with `-c core.fsmonitor=false -c gc.auto=0 -c maintenance.auto=false` in both modes, so git never starts anything that outlives the call.
 
 * * *
 
@@ -147,6 +155,15 @@ Both run with `GOTOOLCHAIN=local`: a repo's `go.mod` cannot make the `go` comman
 
 Before running `http_get`: the host must be allowed exactly (no implied subdomains); Augur resolves it, picks a public address (private, loopback, link-local, CGNAT and reserved ranges are refused) and pins it with `--resolve`. `--noproxy` matters: through a proxy, the proxy would resolve the name again and undo the pinning. `ping` pins the resolved address too, but allows private ones: its list holds the user's own machines. A redirect is returned to the model as text; following it is a new, fully checked `http_get`. `govulncheck` is out of v1; revisit after a manual trial on Janus.
 
+### Remote (trusted only)
+
+| Tool | Input | Does |
+|---|---|---|
+| `ssh_commands` | none | Lists configured hosts, their commands, parameters and approval |
+| `ssh_run` | host, command, params | `ssh -F /dev/null -o BatchMode=yes ... -i KEY -p PORT -l USER -- ADDRESS LINE` |
+
+`LINE` is `name k=v` for `augur-gate`, or the command wrapped in `timeout`, `nice`, `ionice` and `prlimit` in direct mode. Parameters must match the configured regex, use only `A-Za-z0-9@%+=:,./_-` and not start with `-`; the gate checks them again on the server. Only offered when at least one host is configured. Details in [PLAN.md](PLAN.md).
+
 * * *
 
 ## Proof
@@ -181,6 +198,13 @@ All configurable in the Nix config (`limits.*`):
 | time per tool call | 30 s |
 | time per `edil` / `vet` call | 300 s |
 | tokens per run | 500k |
+| time per run | 1800 s (the systemd scope is killed 300 s later) |
+| processes per program, children included | 64 |
+| memory per program, children included | 2048 MB, no swap |
+| CPU per program | 100 % (one core) |
+| whole run (systemd scope) | 256 tasks, 4 GB, no swap, 200 % CPU |
+
+Every program runs in its own cgroup v2 inside the run's delegated scope, and everything in it is killed when the program exits or times out. Augur refuses to start without a delegated cgroup unless `sandbox.allow_no_cgroup` is set (process groups only: no resource limits, `setsid` escapes).
 
 When a limit is hit, Augur makes one final call with tools disabled asking the model to finish the plan, then exits with code `2`.
 
@@ -238,14 +262,6 @@ OpenCode's Explore agent prompt, copied as is with MIT attribution in the source
 ## Not in v1
 
 Compaction, subagents, parallel tool calls, multiple providers in one run, `govulncheck`, running tests or code.
-
-### Later: `ssh_run`
-
-Read-only commands on Vicente's hosts, allowlisted on both ends:
-
-- Augur: `ssh_run(host, command_id)`; commands are named per host in the Nix config (`janus-logs = "journalctl -u janus -n 200 --no-pager"`). The model picks a name, never writes a command.
-- Fixed flags: `ssh -T -o BatchMode=yes -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes`.
-- Host: a key used only by Augur, locked in `authorized_keys` with `command="...",restrict`, so even a compromised Augur can run nothing else.
 
 * * *
 

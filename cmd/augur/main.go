@@ -15,7 +15,7 @@ import (
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	code := run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
@@ -31,6 +31,8 @@ func run(ctx context.Context, args []string, stdin *os.File, stdout io.Writer, s
 		return scan(ctx, args[1:], stdin, stdout, stderr)
 	case CMD_INIT:
 		return initKey(stdin, stdout, stderr)
+	case CMD_MCP:
+		return serveMCP(ctx, args[1:], stdin, stdout, stderr)
 	}
 	fmt.Fprint(stderr, USAGE)
 	return EXIT_ERROR

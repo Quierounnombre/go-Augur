@@ -51,7 +51,7 @@ func CloneDir(cache string, raw string) (string, error) {
 
 // Fetch clones the URL, or updates an earlier clone to the remote's HEAD.
 // Untrusted URLs are fetched without the user's git config.
-func Fetch(ctx context.Context, raw string, trusted bool, timeout time.Duration) (string, error) {
+func Fetch(ctx context.Context, box *runner.Box, raw string, trusted bool, timeout time.Duration) (string, error) {
 	cache, err := CacheDir()
 	if err != nil {
 		return "", err
@@ -66,26 +66,26 @@ func Fetch(ctx context.Context, raw string, trusted bool, timeout time.Duration)
 	}
 	_, err = os.Stat(filepath.Join(dir, GIT_SUFFIX))
 	if err == nil {
-		return dir, update(ctx, dir, env, timeout)
+		return dir, update(ctx, box, dir, env, timeout)
 	}
 	err = os.MkdirAll(filepath.Dir(dir), DIR_MODE)
 	if err != nil {
 		return "", fmt.Errorf("create cache: %w", err)
 	}
 	args := append(cloneHardening(), "clone", SHALLOW, ONE, NO_SUBMODULES, END_OF_FLAGS, raw, dir)
-	return dir, git(ctx, filepath.Dir(dir), args, env, timeout)
+	return dir, git(ctx, box, filepath.Dir(dir), args, env, timeout)
 }
 
-func update(ctx context.Context, dir string, env []string, timeout time.Duration) error {
-	err := git(ctx, dir, append(cloneHardening(), "fetch", SHALLOW, ONE, NO_SUBMODULES, "origin", "HEAD"), env, timeout)
+func update(ctx context.Context, box *runner.Box, dir string, env []string, timeout time.Duration) error {
+	err := git(ctx, box, dir, append(cloneHardening(), "fetch", SHALLOW, ONE, NO_SUBMODULES, "origin", "HEAD"), env, timeout)
 	if err != nil {
 		return err
 	}
-	return git(ctx, dir, append(cloneHardening(), "reset", "--hard", "--quiet", "FETCH_HEAD"), env, timeout)
+	return git(ctx, box, dir, append(cloneHardening(), "reset", "--hard", "--quiet", "FETCH_HEAD"), env, timeout)
 }
 
-func git(ctx context.Context, dir string, args []string, env []string, timeout time.Duration) error {
-	result, err := runner.Run(ctx, runner.Request{Binary: runner.GIT, Args: args, Dir: dir, Env: env, Timeout: timeout, MaxBytes: MAX_OUTPUT})
+func git(ctx context.Context, box *runner.Box, dir string, args []string, env []string, timeout time.Duration) error {
+	result, err := runner.Run(ctx, runner.Request{Binary: runner.GIT, Args: args, Dir: dir, Env: env, Timeout: timeout, MaxBytes: MAX_OUTPUT, Box: box})
 	if err != nil {
 		return err
 	}

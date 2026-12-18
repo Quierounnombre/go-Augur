@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -31,10 +32,15 @@ func Run(ctx context.Context, opts Options) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
+	runCtx, cancel := context.WithTimeout(ctx, limits.RunTimeout())
+	defer cancel()
 	outcome := Outcome{Reason: REASON_STEPS}
-	for outcome.Steps < limits.Steps && outcome.Tokens < limits.Tokens {
+	for outcome.Steps < limits.Steps && outcome.Tokens < limits.Tokens && !timeUp(runCtx) {
 		outcome.Steps++
-		reply, stepErr := step(ctx, opts, &outcome, llm.Request{Model: opts.Model, Messages: messages, Tools: defs})
+		reply, stepErr := step(runCtx, opts, &outcome, llm.Request{Model: opts.Model, Messages: messages, Tools: defs})
+		if stepErr != nil && timeUp(runCtx) {
+			break
+		}
 		if stepErr != nil {
 			outcome.Reason = REASON_ERROR
 			return outcome, stepErr
@@ -44,7 +50,7 @@ func Run(ctx context.Context, opts Options) (Outcome, error) {
 			outcome.Reason = REASON_DONE
 			return outcome, finish(opts, outcome, reply.Content)
 		}
-		results, toolErr := runTools(ctx, opts, reply.ToolCalls)
+		results, toolErr := runTools(runCtx, opts, reply.ToolCalls)
 		if toolErr != nil {
 			outcome.Reason = REASON_ERROR
 			return outcome, toolErr
@@ -54,8 +60,18 @@ func Run(ctx context.Context, opts Options) (Outcome, error) {
 	if outcome.Tokens >= limits.Tokens {
 		outcome.Reason = REASON_TOKENS
 	}
+	if timeUp(runCtx) {
+		outcome.Reason = REASON_TIME
+	}
 	outcome.Limited = true
+	// The closing call gets the caller's context: the run's own time is up,
+	// but the user may still want the summary, and an interrupt still stops it.
 	return outcome, closing(ctx, opts, &outcome, messages)
+}
+
+// timeUp reports whether the run's time limit, not an interrupt, ended it.
+func timeUp(runCtx context.Context) bool {
+	return errors.Is(runCtx.Err(), context.DeadlineExceeded)
 }
 
 // closing asks for a text-only summary once a limit is hit.
@@ -118,7 +134,7 @@ func finish(opts Options, outcome Outcome, summary string) error {
 
 func toolDefs(env *tools.Env) []llm.ToolDef {
 	var defs []llm.ToolDef
-	for _, tool := range tools.For(env.Trusted, env.Edil) {
+	for _, tool := range env.Offered() {
 		defs = append(defs, llm.Tool(tool.Name, tool.Description, tool.Schema))
 	}
 	return defs

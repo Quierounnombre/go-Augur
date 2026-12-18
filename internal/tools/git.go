@@ -21,7 +21,7 @@ func (env *Env) git(ctx context.Context, args ...string) (string, error) {
 
 func (env *Env) gitArgs(args []string) []string {
 	if env.Trusted {
-		return append([]string{NO_PAGER}, args...)
+		return append(append([]string{NO_PAGER}, noBackgroundGit()...), args...)
 	}
 	return append(hardenedGitArgs(), args...)
 }
@@ -49,6 +49,7 @@ func (env *Env) aliasDefined(ctx context.Context, name string) bool {
 		return known
 	}
 	result, err := runner.Run(ctx, runner.Request{
+		Box:      env.Box,
 		Binary:   runner.GIT,
 		Args:     []string{"config", "--get", "alias." + name},
 		Dir:      env.Scope.Root(),
@@ -168,6 +169,7 @@ func (env *Env) checkRef(ctx context.Context, ref string) error {
 		return fmt.Errorf("bad ref %q", ref)
 	}
 	result, err := runner.Run(ctx, runner.Request{
+		Box:      env.Box,
 		Binary:   runner.GIT,
 		Args:     env.gitArgs([]string{"rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}"}),
 		Dir:      env.Scope.Root(),
@@ -197,6 +199,7 @@ func handleGitFetch(ctx context.Context, env *Env, args json.RawMessage) (string
 		return "", err
 	}
 	remotes, err := runner.Run(ctx, runner.Request{
+		Box:      env.Box,
 		Binary:   runner.GIT,
 		Args:     []string{NO_PAGER, GIT_REMOTE},
 		Dir:      env.Scope.Root(),

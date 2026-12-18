@@ -16,6 +16,7 @@ import (
 	"augur/internal/config"
 	"augur/internal/llm"
 	"augur/internal/plan"
+	"augur/internal/runner"
 	"augur/internal/scope"
 	"augur/internal/source"
 	"augur/internal/tools"
@@ -81,16 +82,30 @@ func scanTarget(ctx context.Context, req scanRequest) (agent.Outcome, error) {
 	if err != nil {
 		return agent.Outcome{}, err
 	}
-	repo, err := prepare(ctx, cfg, req.target)
+	box, err := newBox(cfg, req.stderr)
+	if err != nil {
+		return agent.Outcome{}, err
+	}
+	defer box.Close()
+	repo, err := prepare(ctx, cfg, box, req.target)
 	if err != nil {
 		return agent.Outcome{}, err
 	}
 	fmt.Fprintf(req.stderr, "augur: scanning %s (%s), model %s\n", repo.dir, modeName(repo.trusted), cfg.Model.Name)
-	env, audit, err := setupRun(cfg, repo, req)
+	env, audit, err := setupRun(cfg, box, repo)
 	if err != nil {
 		return agent.Outcome{}, err
 	}
 	defer audit.Close()
+	asker := newAsker(req.stdin, req.stderr)
+	if asker != nil {
+		env.Asker = asker
+	}
+	private, err := confine(cfg, env, box, req.stderr)
+	defer os.RemoveAll(private)
+	if err != nil {
+		return agent.Outcome{}, err
+	}
 	outcome, err := agent.Run(ctx, agent.Options{
 		Model:   cfg.Model.Name,
 		Chat:    llm.New(cfg.Model.BaseURL, key, cfg.Limits.ModelTimeout()),
@@ -104,8 +119,22 @@ func scanTarget(ctx context.Context, req scanRequest) (agent.Outcome, error) {
 	return outcome, err
 }
 
+// newBox confines every program of the run, or warns when the config allows
+// running without a cgroup and there is none.
+func newBox(cfg config.Config, stderr io.Writer) (*runner.Box, error) {
+	limits := runner.BoxLimits{Procs: cfg.Limits.Procs, MemoryMB: cfg.Limits.MemoryMB, CPUPercent: cfg.Limits.CPUPercent}
+	box, err := runner.NewBox(runner.BoxConfig{Limits: limits, AllowNoCgroup: cfg.Sandbox.AllowNoCgroup})
+	if err != nil {
+		return nil, err
+	}
+	if !box.Confined() {
+		fmt.Fprintln(stderr, UNCONFINED_WARNING)
+	}
+	return box, nil
+}
+
 // prepare resolves the target to a local directory and decides trust.
-func prepare(ctx context.Context, cfg config.Config, target string) (preparedRepo, error) {
+func prepare(ctx context.Context, cfg config.Config, box *runner.Box, target string) (preparedRepo, error) {
 	if strings.Contains(target, URL_MARKER) && !config.IsURL(target) {
 		return preparedRepo{}, errors.New("only https URLs are supported")
 	}
@@ -120,14 +149,16 @@ func prepare(ctx context.Context, cfg config.Config, target string) (preparedRep
 		}
 		return preparedRepo{dir: root.Root(), key: root.Root(), trusted: trusted}, nil
 	}
-	dir, err := source.Fetch(ctx, target, trusted, cfg.Limits.AnalysisDuration())
+	dir, err := source.Fetch(ctx, box, target, trusted, cfg.Limits.AnalysisDuration())
 	if err != nil {
 		return preparedRepo{}, err
 	}
 	return preparedRepo{dir: dir, key: target, trusted: trusted}, nil
 }
 
-func setupRun(cfg config.Config, repo preparedRepo, req scanRequest) (*tools.Env, *agent.Audit, error) {
+// setupRun builds the run's tool environment and audit log. Nobody is
+// asked anything until the caller sets an Asker.
+func setupRun(cfg config.Config, box *runner.Box, repo preparedRepo) (*tools.Env, *agent.Audit, error) {
 	root, err := scope.New(repo.dir)
 	if err != nil {
 		return nil, nil, err
@@ -152,11 +183,7 @@ func setupRun(cfg config.Config, repo preparedRepo, req scanRequest) (*tools.Env
 	if err != nil {
 		return nil, nil, err
 	}
-	env := &tools.Env{Scope: root, Config: cfg, Trusted: repo.trusted, Plan: repoPlan, RunID: runID, Edil: findEdil()}
-	asker := newAsker(req.stdin, req.stderr)
-	if asker != nil {
-		env.Asker = asker
-	}
+	env := &tools.Env{Scope: root, Config: cfg, Trusted: repo.trusted, Plan: repoPlan, Box: box, RunID: runID, Edil: findEdil()}
 	return env, audit, nil
 }
 

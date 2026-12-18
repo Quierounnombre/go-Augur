@@ -33,10 +33,11 @@ func (env *Env) vet(ctx context.Context, extra ...string) (string, error) {
 	}
 	args := append(append([]string{"vet", "-json"}, extra...), ALL_PACKAGES)
 	result, err := runner.Run(ctx, runner.Request{
+		Box:      env.Box,
 		Binary:   runner.GO,
 		Args:     args,
 		Dir:      env.Scope.Root(),
-		Env:      []string{GOTOOLCHAIN_LOCAL},
+		Env:      []string{GOTOOLCHAIN_LOCAL, VET_GOFLAGS},
 		Timeout:  env.Config.Limits.AnalysisDuration(),
 		MaxBytes: env.Config.Limits.OutputBytes() * VET_OUTPUT_FACTOR,
 	})

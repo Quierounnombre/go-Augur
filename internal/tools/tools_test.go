@@ -10,9 +10,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"augur/internal/config"
 	"augur/internal/plan"
+	"augur/internal/runner"
 	"augur/internal/scope"
 )
 
@@ -107,6 +109,7 @@ func newFixture(t *testing.T, trusted bool) *fixture {
 		Config:   cfg,
 		Trusted:  trusted,
 		Plan:     statePlan,
+		Box:      &runner.Box{},
 		RunID:    "run-test",
 		Resolver: fakeResolver{"pkg.go.dev": {"127.0.0.1", "192.0.2.10"}, "lan.example": {"192.168.1.5"}, "janus.local": {"127.0.0.1"}},
 	}
@@ -399,4 +402,27 @@ func TestNetworkChecks(t *testing.T) {
 	fx.env.Config.Limits.ToolTimeoutS = 1
 	out := call(t, fx.env, "http_get", map[string]any{"url": "https://pkg.go.dev/net/http"})
 	excludes(t, out, "error: ")
+}
+
+// git must start nothing that outlives the call, in trusted repos too.
+func TestGitStartsNothingInTheBackground(t *testing.T) {
+	for _, trusted := range []bool{true, false} {
+		env := &Env{Trusted: trusted}
+		args := strings.Join(env.gitArgs([]string{"log"}), " ")
+		for _, want := range []string{"core.fsmonitor=false", "gc.auto=0", "maintenance.auto=false"} {
+			if !strings.Contains(args, want) {
+				t.Fatalf("trusted=%v: %q lacks %s", trusted, args, want)
+			}
+		}
+		if !strings.HasSuffix(args, " log") {
+			t.Fatalf("subcommand not last: %q", args)
+		}
+	}
+}
+
+func TestDescribeNamesTheLimit(t *testing.T) {
+	out := describe(runner.Result{Output: "partial", Limit: runner.LIMIT_MEMORY, ExitCode: -1}, time.Second)
+	if !strings.Contains(out, "memory limit") || strings.Contains(out, "exit code") {
+		t.Fatalf("got %q", out)
+	}
 }

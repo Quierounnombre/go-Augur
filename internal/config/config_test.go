@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"augur/internal/remote"
 )
 
 func TestLoadDefaultsWithoutConfig(t *testing.T) {
@@ -14,6 +16,9 @@ func TestLoadDefaultsWithoutConfig(t *testing.T) {
 	}
 	if cfg.Limits.Steps != DEFAULT_STEPS || cfg.Model.BaseURL != DEFAULT_BASE_URL || len(cfg.Trusted) != 0 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
+	}
+	if cfg.Limits.RunTimeoutS != DEFAULT_RUN_TIMEOUT || cfg.Limits.Procs != DEFAULT_PROCS || cfg.Limits.MemoryMB != DEFAULT_MEMORY_MB || cfg.Limits.CPUPercent != DEFAULT_CPU_PERCENT || cfg.Sandbox.AllowNoCgroup {
+		t.Fatalf("unexpected box defaults: %+v %+v", cfg.Limits, cfg.Sandbox)
 	}
 	if !cfg.HasAlias("sb") || cfg.HasAlias("aa") {
 		t.Fatalf("aliases: %v", cfg.Git.Aliases)
@@ -122,5 +127,55 @@ func TestKeyOrder(t *testing.T) {
 	}
 	if _, err := SaveKey(""); err == nil {
 		t.Fatal("empty key saved")
+	}
+}
+
+func validHost() SSHHost {
+	return SSHHost{
+		Address:    "nas.local",
+		User:       "augur",
+		Identity:   "/home/v/.ssh/augur",
+		KnownHosts: "/home/v/.ssh/known_hosts",
+		Commands:   map[string]remote.Command{"disk": {Run: []string{"df", "-h"}}},
+	}
+}
+
+func TestSSHDefaultsAndValidation(t *testing.T) {
+	cfg := WithDefaults(Config{SSH: SSH{Hosts: map[string]SSHHost{"nas": validHost()}}})
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	host := cfg.SSH.Hosts["nas"]
+	if host.Port != DEFAULT_SSH_PORT || host.TimeoutS != remote.DEFAULT_TIMEOUT_S || host.Procs != remote.DEFAULT_PROCS {
+		t.Fatalf("defaults not applied: %+v", host)
+	}
+	broken := map[string]func(*SSHHost){
+		"option address":   func(h *SSHHost) { h.Address = "-oProxyCommand=x" },
+		"user in address":  func(h *SSHHost) { h.Address = "root@nas" },
+		"shell address":    func(h *SSHHost) { h.Address = "nas;id" },
+		"bad user":         func(h *SSHHost) { h.User = "a b" },
+		"relative key":     func(h *SSHHost) { h.Identity = "augur" },
+		"key in store":     func(h *SSHHost) { h.Identity = "/nix/store/abc-key" },
+		"no commands":      func(h *SSHHost) { h.Commands = nil },
+		"unsafe direct":    func(h *SSHHost) { h.Commands = map[string]remote.Command{"x": {Run: []string{"echo", "$(id)"}}} },
+		"port":             func(h *SSHHost) { h.Port = 70000 },
+		"undeclared param": func(h *SSHHost) { h.Commands = map[string]remote.Command{"x": {Run: []string{"cat", "{f}"}}} },
+	}
+	for name, breakIt := range broken {
+		host := validHost()
+		breakIt(&host)
+		cfg := WithDefaults(Config{SSH: SSH{Hosts: map[string]SSHHost{"nas": host}}})
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	gated := validHost()
+	gated.Gate = true
+	gated.Commands = map[string]remote.Command{"x": {Run: []string{"journalctl", "--since", "1 hour ago"}}}
+	if err := WithDefaults(Config{SSH: SSH{Hosts: map[string]SSHHost{"nas": gated}}}).Validate(); err != nil {
+		t.Fatalf("gate mode should allow any word: %v", err)
+	}
+	if err := WithDefaults(Config{SSH: SSH{Hosts: map[string]SSHHost{"Bad Name": validHost()}}}).Validate(); err == nil {
+		t.Fatal("bad host name accepted")
 	}
 }

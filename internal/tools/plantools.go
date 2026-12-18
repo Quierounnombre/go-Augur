@@ -65,7 +65,10 @@ func handleAccess(_ context.Context, env *Env, args json.RawMessage) (string, er
 	if err != nil {
 		return "", err
 	}
-	allowed, answer := env.ask(input.Kind, input.Target, input.Reason)
+	allowed, answer := false, PATHS_FIXED_MESSAGE
+	if input.Kind != ACCESS_PATH || !env.FixedPaths {
+		allowed, answer = env.ask(input.Kind, input.Target, input.Reason)
+	}
 	var grantErr error
 	if allowed {
 		grantErr = env.grant(input.Kind, input.Target)
@@ -99,10 +102,14 @@ func (env *Env) permanentLine(kind string, target string) (string, error) {
 }
 
 func (env *Env) ask(kind string, target string, reason string) (bool, string) {
+	return env.confirm(fmt.Sprintf("Augur asks for %s access to %s: %s.%s", kind, target, reason, YES_NO_SUFFIX))
+}
+
+// confirm asks the user a yes/no question; nobody watching means no.
+func (env *Env) confirm(question string) (bool, string) {
 	if env.Asker == nil {
 		return false, NO_ASKER_MESSAGE
 	}
-	question := fmt.Sprintf("Augur asks for %s access to %s: %s.%s", kind, target, reason, YES_NO_SUFFIX)
 	allowed, err := env.Asker.Ask(question)
 	if err != nil {
 		return false, "could not ask the user: " + err.Error()

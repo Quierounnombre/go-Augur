@@ -9,10 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"augur/internal/config"
 	"augur/internal/llm"
 	"augur/internal/plan"
+	"augur/internal/runner"
 	"augur/internal/scope"
 	"augur/internal/tools"
 )
@@ -94,7 +96,7 @@ func newSetup(t *testing.T, model *fakeModel, limits config.Limits) setup {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { audit.Close() })
-	env := &tools.Env{Scope: sc, Config: config.WithDefaults(config.Config{Limits: limits}), Plan: statePlan, RunID: "run-1"}
+	env := &tools.Env{Scope: sc, Config: config.WithDefaults(config.Config{Limits: limits}), Plan: statePlan, Box: &runner.Box{}, RunID: "run-1"}
 	return setup{
 		opts:  Options{Model: "m", Chat: model, Env: env, Audit: audit, Repo: "repo"},
 		plan:  statePlan,
@@ -202,6 +204,36 @@ func TestTokenLimit(t *testing.T) {
 	}
 	if !outcome.Limited || outcome.Reason != REASON_TOKENS || outcome.Steps != 2 || len(model.requests) != 3 {
 		t.Fatalf("%+v", outcome)
+	}
+}
+
+// The model is slow but never done: the run's own clock ends it, and the
+// summary call still goes out.
+func TestRunTimeLimit(t *testing.T) {
+	model := &fakeModel{t: t, tokens: 1}
+	model.script = []func(llm.Request) (llm.Message, error){
+		func(req llm.Request) (llm.Message, error) {
+			if len(req.Tools) == 0 {
+				return llm.Message{Role: "assistant", Content: "out of time"}, nil
+			}
+			time.Sleep(400 * time.Millisecond)
+			return toolCall("c", "tree", map[string]any{}), nil
+		},
+	}
+	s := newSetup(t, model, config.Limits{RunTimeoutS: 1, Steps: 100})
+	start := time.Now()
+	outcome, err := Run(context.Background(), s.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !outcome.Limited || outcome.Reason != REASON_TIME || outcome.Steps >= 100 {
+		t.Fatalf("%+v", outcome)
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("took %v", elapsed)
+	}
+	if !strings.Contains(planText(t, s.plan), "out of time") {
+		t.Fatal("closing summary not recorded")
 	}
 }
 

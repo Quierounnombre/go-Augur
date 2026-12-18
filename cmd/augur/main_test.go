@@ -4,15 +4,47 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+
+	"augur/internal/sandbox"
 )
+
+const MAIN_ENV = "AUGUR_TEST_RUN_MAIN"
+
+// Scans and MCP sessions lock the file system of the process (Landlock),
+// so they run in a copy of the test binary acting as augur.
+func TestMain(m *testing.M) {
+	if os.Getenv(MAIN_ENV) != "" {
+		os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	os.Exit(m.Run())
+}
+
+// augurProcess runs augur in a child process with stdin from the file.
+func augurProcess(t *testing.T, stdin *os.File, args ...string) (int, string, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Env = append(os.Environ(), MAIN_ENV+"=1")
+	cmd.Stdin = stdin
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	var exitErr *exec.ExitError
+	if err != nil && !errors.As(err, &exitErr) {
+		t.Fatal(err)
+	}
+	return cmd.ProcessState.ExitCode(), stdout.String(), stderr.String()
+}
 
 // fakeProvider is an OpenAI-compatible server that replays scripted replies.
 type fakeProvider struct {
@@ -74,7 +106,9 @@ func newWorld(t *testing.T, provider *fakeProvider, extra map[string]any) world 
 	if err := os.WriteFile(filepath.Join(repo, "auth", "logout.go"), []byte("package auth\n\nfunc Logout() error {\n\t// TODO revoke refresh\n\treturn nil\n}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg := map[string]any{"model": map[string]any{"base_url": server.URL, "name": "test/model"}}
+	// go test shares its cgroup with the go command, so no box can be
+	// claimed here: the tests run with process groups only.
+	cfg := map[string]any{"model": map[string]any{"base_url": server.URL, "name": "test/model"}, "sandbox": map[string]any{"allow_no_cgroup": true, "allow_no_landlock": true}}
 	for key, value := range extra {
 		cfg[key] = value
 	}
@@ -104,9 +138,7 @@ func devNull(t *testing.T) *os.File {
 
 func runAugur(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
-	var stdout, stderr bytes.Buffer
-	code := run(context.Background(), args, devNull(t), &stdout, &stderr)
-	return code, stdout.String(), stderr.String()
+	return augurProcess(t, devNull(t), args...)
 }
 
 func planPath(t *testing.T, stdout string) string {
@@ -223,6 +255,7 @@ func TestScanErrors(t *testing.T) {
 		"no key":          {[]string{"scan", w.repo}, func() { t.Setenv("AUGUR_API_KEY", "") }, "no API key"},
 		"bad paths.allow": {[]string{"scan", w.repo}, func() { writeConfig(t, w, map[string]any{"paths": map[string]any{"allow": []string{"/no/such/dir"}}}) }, "paths.allow"},
 		"no model":        {[]string{"scan", w.repo}, func() { writeConfig(t, w, map[string]any{"model": map[string]any{"name": ""}}) }, "no model"},
+		"no cgroup":       {[]string{"scan", w.repo}, func() { writeConfig(t, w, map[string]any{"sandbox": map[string]any{"allow_no_cgroup": false}}) }, "no usable cgroup"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -300,5 +333,67 @@ func TestDevNullIsNotATerminal(t *testing.T) {
 	}
 	if newAsker(devNull(t), io.Discard) != nil {
 		t.Fatal("asker created without a terminal")
+	}
+}
+
+// augur mcp serves the repo's tools on stdio: protocol only on stdout, no
+// API key needed, and the same plan as a scan.
+func TestMCPEndToEnd(t *testing.T) {
+	provider := &fakeProvider{}
+	w := newWorld(t, provider, nil)
+	t.Setenv("AUGUR_API_KEY", "")
+	input := filepath.Join(t.TempDir(), "in.jsonl")
+	lines := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}`,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"note","arguments":{"kind":"learned","text":"served over MCP"}}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(input, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdin, err := os.Open(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	code, stdout, stderr := augurProcess(t, stdin, "mcp", w.repo)
+	if code != EXIT_OK {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
+		if !strings.HasPrefix(line, `{"jsonrpc":"2.0"`) {
+			t.Fatalf("stdout carries more than the protocol: %q", line)
+		}
+	}
+	if !strings.Contains(stdout, "recorded") || !strings.Contains(stderr, "over MCP") {
+		t.Fatalf("stdout %s\nstderr %s", stdout, stderr)
+	}
+	if code, _, stderr := runAugur(t, "mcp", "https://github.com/a/b"); code != EXIT_ERROR || !strings.Contains(stderr, "local repos only") {
+		t.Fatalf("remote repo served: %d %s", code, stderr)
+	}
+}
+
+// With Landlock on, the file system is fixed for the run: a path request
+// is recorded for next time instead of being asked and granted.
+func TestScanLocksTheFileSystem(t *testing.T) {
+	if _, err := sandbox.ABI(); err != nil {
+		t.Skip(err)
+	}
+	provider := &fakeProvider{replies: []string{
+		callTool("request_access", map[string]any{"kind": "path", "target": "/etc", "reason": "read system config"}),
+		say("done"),
+	}}
+	w := newWorld(t, provider, nil)
+	code, stdout, stderr := runAugur(t, "scan", w.repo)
+	if code != EXIT_OK {
+		t.Fatalf("exit %d\n%s\n%s", code, stdout, stderr)
+	}
+	messages := provider.requests[1]["messages"].([]any)
+	result := messages[len(messages)-1].(map[string]any)["content"].(string)
+	if !strings.Contains(result, "locked") {
+		t.Fatalf("tool result: %q", result)
+	}
+	content, err := os.ReadFile(planPath(t, stdout))
+	if err != nil || !strings.Contains(string(content), `paths.allow = [ "/etc" ];`) {
+		t.Fatalf("request not recorded: %v\n%s", err, content)
 	}
 }

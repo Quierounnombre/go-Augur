@@ -66,6 +66,7 @@ func handleGlob(ctx context.Context, env *Env, args json.RawMessage) (string, er
 		return "", errors.New(EMPTY_PATTERN)
 	}
 	result, err := runner.Run(ctx, runner.Request{
+		Box:      env.Box,
 		Binary:   runner.RG,
 		Args:     []string{"--files", FLAG_GLOB, input.Pattern, END_OF_FLAGS, CURRENT_DIR},
 		Dir:      env.Scope.Root(),
@@ -115,6 +116,7 @@ func handleGrep(ctx context.Context, env *Env, args json.RawMessage) (string, er
 	}
 	rgArgs = append(rgArgs, "-e", input.Pattern, END_OF_FLAGS, target)
 	result, err := runner.Run(ctx, runner.Request{
+		Box:      env.Box,
 		Binary:   runner.RG,
 		Args:     rgArgs,
 		Dir:      env.Scope.Root(),

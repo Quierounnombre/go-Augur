@@ -26,7 +26,12 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("parse config %s: %w", source, err)
 		}
 	}
-	return WithDefaults(cfg), nil
+	cfg = WithDefaults(cfg)
+	invalid := cfg.Validate()
+	if invalid != nil {
+		return Config{}, invalid
+	}
+	return cfg, nil
 }
 
 // WithDefaults fills every unset field.
@@ -44,6 +49,11 @@ func WithDefaults(cfg Config) Config {
 	cfg.Limits.ToolTimeoutS = orDefault(cfg.Limits.ToolTimeoutS, DEFAULT_TOOL_TIMEOUT)
 	cfg.Limits.Tokens = orDefault(cfg.Limits.Tokens, DEFAULT_TOKENS)
 	cfg.Limits.AnalysisTimeout = orDefault(cfg.Limits.AnalysisTimeout, DEFAULT_ANALYSIS)
+	cfg.Limits.RunTimeoutS = orDefault(cfg.Limits.RunTimeoutS, DEFAULT_RUN_TIMEOUT)
+	cfg.Limits.Procs = orDefault(cfg.Limits.Procs, DEFAULT_PROCS)
+	cfg.Limits.MemoryMB = orDefault(cfg.Limits.MemoryMB, DEFAULT_MEMORY_MB)
+	cfg.Limits.CPUPercent = orDefault(cfg.Limits.CPUPercent, DEFAULT_CPU_PERCENT)
+	cfg.SSH = sshDefaults(cfg.SSH)
 	return cfg
 }
 
@@ -67,6 +77,11 @@ func (limits Limits) ToolTimeout() time.Duration {
 // AnalysisDuration is the limit for edil and vet, which compile the repo.
 func (limits Limits) AnalysisDuration() time.Duration {
 	return time.Duration(limits.AnalysisTimeout) * time.Second
+}
+
+// RunTimeout is the limit for a whole run, every step and tool included.
+func (limits Limits) RunTimeout() time.Duration {
+	return time.Duration(limits.RunTimeoutS) * time.Second
 }
 
 // OutputBytes is the most a tool may return.
